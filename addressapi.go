@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	authapi "github.com/SORNISITH/auth-api"
@@ -56,7 +57,11 @@ type Config struct {
 }
 
 // Module [Public]: saves addresses of users.
-type Module struct{ config Config }
+type Module struct {
+	config Config
+	// shortcut: one process only, two servers can pass Max together; then lock in the database.
+	saving sync.Mutex
+}
 
 // Error [Public]: a message for the user with its HTTP status.
 type Error struct {
@@ -130,6 +135,8 @@ func (m *Module) Save(ctx context.Context, a Address) (Address, error) {
 	if err := m.check(&a); err != nil {
 		return a, err
 	}
+	m.saving.Lock()
+	defer m.saving.Unlock()
 	err := m.tx(ctx, func(tx *sql.Tx) error {
 		all, err := m.list(ctx, tx, a.UserID)
 		if err != nil {
@@ -172,6 +179,8 @@ func (m *Module) Save(ctx context.Context, a Address) (Address, error) {
 
 // Delete [Public]: deletes an address, then the newest other one can become the default.
 func (m *Module) Delete(ctx context.Context, userID, id string) error {
+	m.saving.Lock()
+	defer m.saving.Unlock()
 	return m.tx(ctx, func(tx *sql.Tx) error {
 		n, err := m.exec(ctx, tx, "DELETE FROM {t} WHERE user_id = ? AND id = ?", userID, id)
 		if err != nil {

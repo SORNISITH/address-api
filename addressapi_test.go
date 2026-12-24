@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,6 +96,21 @@ func TestAddresses(t *testing.T) {
 		}
 		if _, all := do("a", "GET", "", "", 200); len(all) != 0 {
 			t.Error(all)
+		}
+		var wg sync.WaitGroup
+		for range 10 {
+			wg.Go(func() {
+				_, err := m.Save(context.Background(), Address{UserID: "c", Name: "c", Phone: "1", Line: "x"})
+				var refused *Error
+				if err != nil && !errors.As(err, &refused) {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		all, err := m.List(context.Background(), "c")
+		if err != nil || len(all) != 2 || !all[0].Default || all[1].Default {
+			t.Errorf("saved at the same time: %+v %v", all, err)
 		}
 	})
 }
