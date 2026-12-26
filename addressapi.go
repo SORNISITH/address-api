@@ -39,6 +39,7 @@ type Address struct {
 	Province   string `json:"province"`
 	Country    string `json:"country"`
 	PostalCode string `json:"postal_code"`
+	Map        string `json:"map"` // "11.55640,104.92820", latitude and longitude, or ""
 	Default    bool   `json:"default"`
 }
 
@@ -74,6 +75,8 @@ func (e *Error) Error() string { return e.Message }
 
 // ErrNotFound [Public]: the user does not have this address.
 var ErrNotFound error = &Error{http.StatusNotFound, "address not found"}
+
+var mapPoint = regexp.MustCompile(`^(-?\d{1,2}(\.\d{1,7})?,-?\d{1,3}(\.\d{1,7})?)?$`)
 
 var tableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,50}$`)
 
@@ -114,6 +117,12 @@ func (m *Module) Init() error {
 	// Owner first in the key, so the list of one user is fast.
 	if _, err := m.exec(ctx, c.DB, "CREATE TABLE IF NOT EXISTS {t} (user_id VARCHAR(191) NOT NULL, id VARCHAR(40) NOT NULL, label VARCHAR(200) NOT NULL, name VARCHAR(200) NOT NULL, phone VARCHAR(200) NOT NULL, line VARCHAR(200) NOT NULL, village VARCHAR(200) NOT NULL, commune VARCHAR(200) NOT NULL, district VARCHAR(200) NOT NULL, province VARCHAR(200) NOT NULL, country VARCHAR(200) NOT NULL, postal_code VARCHAR(200) NOT NULL, is_default INTEGER NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (user_id, id))"); err != nil {
 		return fmt.Errorf("address-api: create table: %w", err)
+	}
+	// Tables from before the map have no column for it.
+	if _, err := m.exec(ctx, c.DB, "UPDATE {t} SET map_point = '' WHERE 1 = 0"); err != nil {
+		if _, err := m.exec(ctx, c.DB, "ALTER TABLE {t} ADD COLUMN map_point VARCHAR(50) NOT NULL DEFAULT ''"); err != nil {
+			return fmt.Errorf("address-api: add the map: %w", err)
+		}
 	}
 	if c.Router != nil {
 		r := c.Router.Group(c.Prefix, c.Auth.RequireAuth())
@@ -165,13 +174,13 @@ func (m *Module) Save(ctx context.Context, a Address) (Address, error) {
 			isDefault = 1
 		}
 		if exists {
-			_, err = m.exec(ctx, tx, "UPDATE {t} SET label = ?, name = ?, phone = ?, line = ?, village = ?, commune = ?, district = ?, province = ?, country = ?, postal_code = ?, is_default = ? WHERE user_id = ? AND id = ?",
-				a.Label, a.Name, a.Phone, a.Line, a.Village, a.Commune, a.District, a.Province, a.Country, a.PostalCode, isDefault, a.UserID, a.ID)
+			_, err = m.exec(ctx, tx, "UPDATE {t} SET label = ?, name = ?, phone = ?, line = ?, village = ?, commune = ?, district = ?, province = ?, country = ?, postal_code = ?, map_point = ?, is_default = ? WHERE user_id = ? AND id = ?",
+				a.Label, a.Name, a.Phone, a.Line, a.Village, a.Commune, a.District, a.Province, a.Country, a.PostalCode, a.Map, isDefault, a.UserID, a.ID)
 			return err
 		}
 		a.ID = strings.ToLower(rand.Text())
-		_, err = m.exec(ctx, tx, "INSERT INTO {t} (user_id, id, label, name, phone, line, village, commune, district, province, country, postal_code, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			a.UserID, a.ID, a.Label, a.Name, a.Phone, a.Line, a.Village, a.Commune, a.District, a.Province, a.Country, a.PostalCode, isDefault, time.Now().UnixMilli())
+		_, err = m.exec(ctx, tx, "INSERT INTO {t} (user_id, id, label, name, phone, line, village, commune, district, province, country, postal_code, map_point, is_default, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			a.UserID, a.ID, a.Label, a.Name, a.Phone, a.Line, a.Village, a.Commune, a.District, a.Province, a.Country, a.PostalCode, a.Map, isDefault, time.Now().UnixMilli())
 		return err
 	})
 	return a, err
@@ -218,6 +227,9 @@ func (m *Module) check(a *Address) error {
 	if a.Name == "" || a.Phone == "" || a.Line == "" {
 		return &Error{http.StatusBadRequest, "name, phone and line are required"}
 	}
+	if !mapPoint.MatchString(a.Map) {
+		return &Error{http.StatusBadRequest, "map must be like 11.55640,104.92820"}
+	}
 	if a.Country == "" {
 		a.Country = m.config.Country
 	}
@@ -250,7 +262,7 @@ func (m *Module) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 
 // list [Private]: reads the addresses of a user.
 func (m *Module) list(ctx context.Context, db database, userID string) ([]Address, error) {
-	rows, err := db.QueryContext(ctx, m.sql("SELECT id, label, name, phone, line, village, commune, district, province, country, postal_code, is_default FROM {t} WHERE user_id = ? ORDER BY is_default DESC, created_at DESC, id"), userID)
+	rows, err := db.QueryContext(ctx, m.sql("SELECT id, label, name, phone, line, village, commune, district, province, country, postal_code, map_point, is_default FROM {t} WHERE user_id = ? ORDER BY is_default DESC, created_at DESC, id"), userID)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +271,7 @@ func (m *Module) list(ctx context.Context, db database, userID string) ([]Addres
 	for rows.Next() {
 		a := Address{UserID: userID}
 		var isDefault int
-		if err := rows.Scan(&a.ID, &a.Label, &a.Name, &a.Phone, &a.Line, &a.Village, &a.Commune, &a.District, &a.Province, &a.Country, &a.PostalCode, &isDefault); err != nil {
+		if err := rows.Scan(&a.ID, &a.Label, &a.Name, &a.Phone, &a.Line, &a.Village, &a.Commune, &a.District, &a.Province, &a.Country, &a.PostalCode, &a.Map, &isDefault); err != nil {
 			return nil, err
 		}
 		a.Default = isDefault == 1

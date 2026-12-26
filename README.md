@@ -53,4 +53,4 @@ authapi.Config{OnDelete: func(ctx context.Context, user authapi.User) error { re
 | `PUT` | `/api/addresses/:id` | address; send all fields |
 | `DELETE` | `/api/addresses/:id` | `204` |
 
-Fields: `label` `name` `phone` `line` `village` `commune` `district` `province` `country` `postal_code` `default`.
+Fields: `label` `name` `phone` `line` `village` `commune` `district` `province` `country` `postal_code` `map` `default`. `map`: `"11.55640,104.92820"` or empty.

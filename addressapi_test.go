@@ -39,6 +39,10 @@ func TestAddresses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	eachDatabase(t, func(t *testing.T, db *sql.DB, dialect, table string) {
 		r := gin.New()
+		// A table from before the map.
+		if _, err := db.Exec("CREATE TABLE " + table + " (user_id VARCHAR(191) NOT NULL, id VARCHAR(40) NOT NULL, label VARCHAR(200) NOT NULL, name VARCHAR(200) NOT NULL, phone VARCHAR(200) NOT NULL, line VARCHAR(200) NOT NULL, village VARCHAR(200) NOT NULL, commune VARCHAR(200) NOT NULL, district VARCHAR(200) NOT NULL, province VARCHAR(200) NOT NULL, country VARCHAR(200) NOT NULL, postal_code VARCHAR(200) NOT NULL, is_default INTEGER NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (user_id, id))"); err != nil {
+			t.Fatal(err)
+		}
 		m := New(Config{Router: r, Auth: headerAuth{}, DB: db, Dialect: dialect, Table: table, Max: 2, Check: func(a *Address) error {
 			if a.Province == "Mars" {
 				return errors.New("too far")
@@ -65,7 +69,11 @@ func TestAddresses(t *testing.T) {
 		do("", "GET", "", "", 401)
 		do("a", "POST", "", `{"name":"Dara"}`, 400)
 		do("a", "POST", "", `{"name":"Dara","phone":"1","line":"x","province":"Mars"}`, 400)
-		first, _ := do("a", "POST", "", home, 200)
+		do("a", "POST", "", `{"name":"Dara","phone":"1","line":"x","map":"javascript:1"}`, 400)
+		first, _ := do("a", "POST", "", strings.Replace(home, "{", `{"map":"11.55640,104.92820",`, 1), 200)
+		if saved, err := m.List(t.Context(), "a"); err != nil || saved[0].Map != "11.55640,104.92820" {
+			t.Fatal(saved, err)
+		}
 		if !first.Default || first.Country != "Cambodia" || first.ID == "x" {
 			t.Fatalf("%+v", first)
 		}
