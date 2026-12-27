@@ -18,10 +18,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	authapi "github.com/SORNISITH/auth-api"
+	dbtable "github.com/SORNISITH/db-table"
 	"github.com/gin-gonic/gin"
 )
 
@@ -60,8 +60,6 @@ type Config struct {
 // Module [Public]: saves addresses of users.
 type Module struct {
 	config Config
-	// shortcut: one process only, two servers can pass Max together; then lock in the database.
-	saving sync.Mutex
 }
 
 // Error [Public]: a message for the user with its HTTP status.
@@ -144,9 +142,7 @@ func (m *Module) Save(ctx context.Context, a Address) (Address, error) {
 	if err := m.check(&a); err != nil {
 		return a, err
 	}
-	m.saving.Lock()
-	defer m.saving.Unlock()
-	err := m.tx(ctx, func(tx *sql.Tx) error {
+	err := m.locked(ctx, a.UserID, func(tx dbtable.Conn) error {
 		all, err := m.list(ctx, tx, a.UserID)
 		if err != nil {
 			return err
@@ -188,9 +184,7 @@ func (m *Module) Save(ctx context.Context, a Address) (Address, error) {
 
 // Delete [Public]: deletes an address, then the newest other one can become the default.
 func (m *Module) Delete(ctx context.Context, userID, id string) error {
-	m.saving.Lock()
-	defer m.saving.Unlock()
-	return m.tx(ctx, func(tx *sql.Tx) error {
+	return m.locked(ctx, userID, func(tx dbtable.Conn) error {
 		n, err := m.exec(ctx, tx, "DELETE FROM {t} WHERE user_id = ? AND id = ?", userID, id)
 		if err != nil {
 			return err
@@ -241,27 +235,13 @@ func (m *Module) check(a *Address) error {
 	return nil
 }
 
-// database [Private]: the database or a transaction.
-type database interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-}
-
-// tx [Private]: runs fn in a transaction.
-func (m *Module) tx(ctx context.Context, fn func(tx *sql.Tx) error) error {
-	tx, err := m.config.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+// locked [Private]: runs fn in a transaction, one at a time for each user.
+func (m *Module) locked(ctx context.Context, userID string, fn func(tx dbtable.Conn) error) error {
+	return dbtable.Locked(ctx, m.config.DB, m.config.Dialect, m.config.Table+" "+userID, fn)
 }
 
 // list [Private]: reads the addresses of a user.
-func (m *Module) list(ctx context.Context, db database, userID string) ([]Address, error) {
+func (m *Module) list(ctx context.Context, db dbtable.Conn, userID string) ([]Address, error) {
 	rows, err := db.QueryContext(ctx, m.sql("SELECT id, label, name, phone, line, village, commune, district, province, country, postal_code, map_point, is_default FROM {t} WHERE user_id = ? ORDER BY is_default DESC, created_at DESC, id"), userID)
 	if err != nil {
 		return nil, err
@@ -281,7 +261,7 @@ func (m *Module) list(ctx context.Context, db database, userID string) ([]Addres
 }
 
 // exec [Private]: runs a statement and returns the number of changed rows.
-func (m *Module) exec(ctx context.Context, db database, query string, args ...any) (int64, error) {
+func (m *Module) exec(ctx context.Context, db dbtable.Conn, query string, args ...any) (int64, error) {
 	result, err := db.ExecContext(ctx, m.sql(query), args...)
 	if err != nil {
 		return 0, err
