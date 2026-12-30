@@ -1,5 +1,7 @@
 # address-api: Saved addresses of users
 
+**[Example](https://sornisith.github.io/example/address-api)**
+
 Users save their addresses once and choose one at the checkout. There is always one default address. Works with SQLite, PostgreSQL and MySQL.
 
 ## Configuration
