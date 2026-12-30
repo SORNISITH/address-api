@@ -6,7 +6,9 @@ require (
 	github.com/SORNISITH/auth-api v0.7.0
 	github.com/SORNISITH/db-connector v0.2.0
 	github.com/SORNISITH/db-table v0.5.0
+	github.com/SORNISITH/theme-ui v0.3.0
 	github.com/gin-gonic/gin v1.12.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -66,5 +68,4 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.64.0 // indirect
 )
